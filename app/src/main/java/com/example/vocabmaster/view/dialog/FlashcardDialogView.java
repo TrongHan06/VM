@@ -45,6 +45,9 @@ public class FlashcardDialogView {
         TextView tvExampleMeaning = sheetView.findViewById(R.id.tvExampleMeaning);
         TextView tvFlashcardCounter = sheetView.findViewById(R.id.tvFlashcardCounter);
         TextView tvFlashcardMetaBadge = sheetView.findViewById(R.id.tvFlashcardMetaBadge);
+        TextView tvFlashcardMetaBadgeBack = sheetView.findViewById(R.id.tvFlashcardMetaBadgeBack);
+        TextView tvFlashcardStatusBadgeFront = sheetView.findViewById(R.id.tvFlashcardStatusBadgeFront);
+        TextView tvFlashcardStatusBadgeBack = sheetView.findViewById(R.id.tvFlashcardStatusBadgeBack);
         com.google.android.material.progressindicator.LinearProgressIndicator progressFlashcard = sheetView.findViewById(R.id.progressFlashcard);
 
         View flashcard = sheetView.findViewById(R.id.flashcard);
@@ -56,6 +59,26 @@ public class FlashcardDialogView {
         View btnNextWord = sheetView.findViewById(R.id.btnNextWord);
 
         final boolean[] isFlipped = {false};
+
+        Runnable updateStatusBadges = () -> {
+            VocabEntity vocab = flashcardController.getCurrentVocab();
+            if (vocab == null) return;
+            boolean isLearned = vocab.isLearned();
+            String statusText = isLearned ? "✓ Đã học" : "● Đang học";
+            int bgRes = isLearned ? R.drawable.bg_status_learned : R.drawable.bg_status_learning;
+            int textColor = isLearned ? android.graphics.Color.parseColor("#15803D") : android.graphics.Color.parseColor("#B45309");
+
+            if (tvFlashcardStatusBadgeFront != null) {
+                tvFlashcardStatusBadgeFront.setText(statusText);
+                tvFlashcardStatusBadgeFront.setBackgroundResource(bgRes);
+                tvFlashcardStatusBadgeFront.setTextColor(textColor);
+            }
+            if (tvFlashcardStatusBadgeBack != null) {
+                tvFlashcardStatusBadgeBack.setText(statusText);
+                tvFlashcardStatusBadgeBack.setBackgroundResource(bgRes);
+                tvFlashcardStatusBadgeBack.setTextColor(textColor);
+            }
+        };
 
         Runnable updateCardData = () -> {
             VocabEntity vocab = flashcardController.getCurrentVocab();
@@ -93,10 +116,14 @@ public class FlashcardDialogView {
                 progressFlashcard.setMax(total);
                 progressFlashcard.setProgress(currentPos);
             }
+            String meta = (vocab.getWordType() != null ? vocab.getWordType() : "từ") + " • " + (vocab.getLevel() != null ? vocab.getLevel() : "A1");
             if (tvFlashcardMetaBadge != null) {
-                String meta = (vocab.getWordType() != null ? vocab.getWordType() : "từ") + " • " + (vocab.getLevel() != null ? vocab.getLevel() : "A1");
                 tvFlashcardMetaBadge.setText(meta);
             }
+            if (tvFlashcardMetaBadgeBack != null) {
+                tvFlashcardMetaBadgeBack.setText(meta);
+            }
+            updateStatusBadges.run();
 
             if (btnNextWord instanceof com.google.android.material.button.MaterialButton) {
                 if (flashcardController.isLastVocab()) {
@@ -133,6 +160,7 @@ public class FlashcardDialogView {
                 if (isAnimating[0]) return;
                 isAnimating[0] = true;
                 flashcardController.markCurrentAsLearned();
+                updateStatusBadges.run();
                 ProgressAnimHelper.flipCard3D(cardFront, cardBack, isFlipped, () -> isAnimating[0] = false);
             });
         }
