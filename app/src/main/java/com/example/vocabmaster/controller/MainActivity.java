@@ -240,6 +240,9 @@ public class MainActivity extends AppCompatActivity {
 
                                 @Override
                                 public void onError(String errorMessage) {
+                                    // Rollback: khôi phục lại trạng thái Guest để lần sau không bỏ qua bước gộp
+                                    authSessionManager.setLocalOwnerUid(AuthSessionManager.OWNER_GUEST);
+                                    // hasGuestData vẫn giữ nguyên true (không reset)
                                     Toast.makeText(MainActivity.this, "Đồng bộ thất bại: " + errorMessage, Toast.LENGTH_SHORT).show();
                                 }
                             });
@@ -279,11 +282,25 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void syncFromCloudAndRefresh(FirebaseSyncController syncController) {
+        // Bước 1: Pull từ Cloud
         syncController.syncAllFromCloud(MainActivity.this, dailyProgressManager, new FirebaseSyncController.SyncCallback() {
             @Override
             public void onSuccess() {
-                Toast.makeText(MainActivity.this, "Đã đồng bộ dữ liệu từ Cloud!", Toast.LENGTH_SHORT).show();
-                refreshAllUiAfterDataChange();
+                // Bước 2: Push local lên Cloud (đồng bộ 2 chiều)
+                syncController.pushAllLocalToCloud(MainActivity.this, dailyProgressManager, new FirebaseSyncController.SyncCallback() {
+                    @Override
+                    public void onSuccess() {
+                        Toast.makeText(MainActivity.this, "Đã đồng bộ 2 chiều từ Cloud!", Toast.LENGTH_SHORT).show();
+                        refreshAllUiAfterDataChange();
+                    }
+
+                    @Override
+                    public void onError(String errorMessage) {
+                        // Pull thành công, Push lỗi → vẫn refresh để UI không bị treo
+                        Toast.makeText(MainActivity.this, "Tải Cloud xong, đẩy lên lỗi: " + errorMessage, Toast.LENGTH_SHORT).show();
+                        refreshAllUiAfterDataChange();
+                    }
+                });
             }
 
             @Override

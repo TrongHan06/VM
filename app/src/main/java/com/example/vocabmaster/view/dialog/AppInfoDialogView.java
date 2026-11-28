@@ -2,11 +2,15 @@ package com.example.vocabmaster.view.dialog;
 
 import android.app.AlertDialog;
 import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.widget.TextView;
 import android.widget.TimePicker;
 import android.widget.Toast;
+
+import com.google.android.gms.tasks.Task;
 
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -29,6 +33,7 @@ import com.google.firebase.auth.FirebaseUser;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Lớp View quản lý các BottomSheetDialog thông tin và cài đặt hệ thống.
@@ -145,12 +150,27 @@ public class AppInfoDialogView {
                     sessionManager.setLocalOwnerUid(currentUid);
                 }
                 Toast.makeText(context, "Đang đồng bộ dữ liệu...", Toast.LENGTH_SHORT).show();
+                // Bước 1: Kéo Cloud về local (Pull)
                 syncController.syncAllFromCloud(context, manager, new FirebaseSyncController.SyncCallback() {
                     @Override
                     public void onSuccess() {
-                        Toast.makeText(context, "Đã đồng bộ dữ liệu Cloud & Room thành công!", Toast.LENGTH_SHORT).show();
-                        if (syncListener != null) syncListener.onSyncCompleted();
-                        updateState.run();
+                        // Bước 2: Đẩy local lên Cloud (Push) – đảm bảo 2 chiều
+                        syncController.pushAllLocalToCloud(context, manager, new FirebaseSyncController.SyncCallback() {
+                            @Override
+                            public void onSuccess() {
+                                Toast.makeText(context, "Đã đồng bộ 2 chiều thành công!", Toast.LENGTH_SHORT).show();
+                                if (syncListener != null) syncListener.onSyncCompleted();
+                                updateState.run();
+                            }
+
+                            @Override
+                            public void onError(String errorMessage) {
+                                // Pull thành công nhưng Push lỗi → vẫn refresh UI, log cảnh báo
+                                Toast.makeText(context, "Tải Cloud xong, đẩy lên lỗi: " + errorMessage, Toast.LENGTH_SHORT).show();
+                                if (syncListener != null) syncListener.onSyncCompleted();
+                                updateState.run();
+                            }
+                        });
                     }
 
                     @Override
@@ -164,17 +184,42 @@ public class AppInfoDialogView {
         if (btnSignOut != null) {
             btnSignOut.setOnClickListener(v -> {
                 btnSignOut.setEnabled(false);
+
+                // Guard đảm bảo luồng đăng xuất + xóa dữ liệu chỉ chạy đúng 1 lần
+                // dù addOnCompleteListener và Handler.postDelayed đều kích hoạt
+                final AtomicBoolean signOutExecuted = new AtomicBoolean(false);
+
+                final Runnable doSignOut = () -> {
+                    if (!signOutExecuted.compareAndSet(false, true)) return; // đã chạy rồi → bỏ qua
+                    syncController.signOut(context);
+                    syncController.resetLocalUserDataAsync(context, manager, () -> {
+                        sessionManager.clearSession();
+                        btnSignOut.setEnabled(true);
+                        Toast.makeText(context, "Đã đăng xuất và xóa dữ liệu tài khoản trên thiết bị!", Toast.LENGTH_SHORT).show();
+                        updateState.run();
+                        if (syncListener != null) syncListener.onSyncCompleted();
+                    });
+                };
+
                 if (syncController.isLoggedIn()) {
-                    syncController.pushDailySettings(manager);
+                    // Thử đẩy dữ liệu hằng ngày trước khi đăng xuất
+                    Task<Void> pushTask = syncController.pushDailySettingsTask(manager);
+                    if (pushTask != null) {
+                        // Timeout 1500ms phòng trường hợp mất mạng → không bị treo nút
+                        Handler timeoutHandler = new Handler(Looper.getMainLooper());
+                        timeoutHandler.postDelayed(doSignOut, 1500);
+                        pushTask.addOnCompleteListener(task -> {
+                            timeoutHandler.removeCallbacks(doSignOut); // hủy timeout nếu task kịp trả về
+                            doSignOut.run();
+                        });
+                    } else {
+                        // pushDailySettingsTask trả null (không đăng nhập hoặc lỗi) → đăng xuất ngay
+                        doSignOut.run();
+                    }
+                } else {
+                    // Không có phiên đăng nhập → xóa dữ liệu cục bộ ngay
+                    doSignOut.run();
                 }
-                syncController.signOut(context);
-                syncController.resetLocalUserDataAsync(context, manager, () -> {
-                    sessionManager.clearSession();
-                    btnSignOut.setEnabled(true);
-                    Toast.makeText(context, "Đã đăng xuất và xóa dữ liệu tài khoản trên thiết bị!", Toast.LENGTH_SHORT).show();
-                    updateState.run();
-                    if (syncListener != null) syncListener.onSyncCompleted();
-                });
             });
         }
 
