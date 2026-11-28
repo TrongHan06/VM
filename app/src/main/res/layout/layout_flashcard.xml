@@ -101,6 +101,38 @@
             android:rotationY="180"
             android:visibility="gone">
 
+            <!-- Status Badge (Đã học / Đang học) at top left -->
+            <TextView
+                android:id="@+id/tvFlashcardStatusBadgeBack"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="top|start"
+                android:layout_marginTop="16dp"
+                android:layout_marginStart="16dp"
+                android:background="@drawable/bg_status_learning"
+                android:paddingHorizontal="8.5dp"
+                android:paddingVertical="3dp"
+                android:text="● Đang học"
+                android:textColor="#B45309"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <!-- Level & WordType Badge at top right -->
+            <TextView
+                android:id="@+id/tvFlashcardMetaBadgeBack"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="top|end"
+                android:layout_marginTop="16dp"
+                android:layout_marginEnd="16dp"
+                android:background="@drawable/bg_option_badge"
+                android:paddingHorizontal="8dp"
+                android:paddingVertical="3dp"
+                android:text="noun • A1"
+                android:textColor="#2563EB"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
             <!-- Nghĩa tiếng Việt & Câu ví dụ ở chính giữa mặt sau -->
             <LinearLayout
                 android:layout_width="match_parent"
@@ -171,6 +203,22 @@
             android:background="@drawable/bg_flashcard_front"
             android:clipToOutline="true"
             android:elevation="6dp">
+
+            <!-- Status Badge (Đã học / Đang học) at top left -->
+            <TextView
+                android:id="@+id/tvFlashcardStatusBadgeFront"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="top|start"
+                android:layout_marginTop="16dp"
+                android:layout_marginStart="16dp"
+                android:background="@drawable/bg_status_learning"
+                android:paddingHorizontal="8.5dp"
+                android:paddingVertical="3dp"
+                android:text="● Đang học"
+                android:textColor="#B45309"
+                android:textSize="12sp"
+                android:textStyle="bold" />
 
             <!-- Level & WordType Badge at top right -->
             <TextView

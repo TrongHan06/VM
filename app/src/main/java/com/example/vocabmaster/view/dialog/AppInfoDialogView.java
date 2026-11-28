@@ -451,7 +451,7 @@ public class AppInfoDialogView {
     }
 
     /**
-     * Hiển thị BottomSheetDialog Cài đặt & Khác với lựa chọn ChipGroup cho giọng đọc TTS và tốc độ phát âm.
+     * Hiển thị BottomSheetDialog Cài đặt với lựa chọn ChipGroup cho giọng đọc TTS và tốc độ phát âm.
      */
     public static void showSettingsDialog(Context context, String currentLocale, float currentSpeed,
                                            OnSelectTtsVoiceListener ttsListener, OnResetDataListener resetListener) {
@@ -459,7 +459,7 @@ public class AppInfoDialogView {
     }
 
     /**
-     * Hiển thị BottomSheetDialog Cài đặt & Khác với lựa chọn ChipGroup cho giọng đọc TTS và tốc độ phát âm.
+     * Hiển thị BottomSheetDialog Cài đặt với lựa chọn ChipGroup cho giọng đọc TTS và tốc độ phát âm.
      */
     public static void showSettingsDialog(Context context, String currentLocale, float currentSpeed,
                                            OnSelectTtsVoiceListener ttsListener,
