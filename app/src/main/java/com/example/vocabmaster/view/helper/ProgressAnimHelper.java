@@ -196,7 +196,7 @@ public class ProgressAnimHelper {
 
     /**
      * Khởi tạo và cập nhật động các Chip lọc chủ đề con trong danh sách từ vựng.
-     * Tự động bổ sung Chip "Tất cả", danh sách chủ đề, Chip "Khác" (nếu chọn filter Đã thêm) và khôi phục trạng thái Chip đang chọn.
+     * Tự động bổ sung Chip "Tất cả", danh sách chủ đề và khôi phục trạng thái Chip đang chọn.
      */
     public static void populateSubTopicChips(Context context, ChipGroup chipGroupSubTopics, List<TopicEntity> allTopics, int checkedMainChipId) {
         if (context == null || chipGroupSubTopics == null) return;
@@ -228,16 +228,6 @@ public class ProgressAnimHelper {
                 topicChip.setTextColor(android.graphics.Color.parseColor("#1E3A5F"));
                 chipGroupSubTopics.addView(topicChip);
             }
-        }
-
-        if (checkedMainChipId == R.id.chipAdded) {
-            Chip otherChip = new Chip(context);
-            otherChip.setText("Khác");
-            otherChip.setCheckable(true);
-            otherChip.setTag(-2);
-            otherChip.setChipBackgroundColor(android.content.res.ColorStateList.valueOf(android.graphics.Color.WHITE));
-            otherChip.setTextColor(android.graphics.Color.parseColor("#1E3A5F"));
-            chipGroupSubTopics.addView(otherChip);
         }
 
         boolean restored = false;

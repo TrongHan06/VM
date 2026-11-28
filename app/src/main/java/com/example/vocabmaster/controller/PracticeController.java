@@ -1,18 +1,25 @@
 package com.example.vocabmaster.controller;
 
+import android.util.Log;
+
+import com.example.vocabmaster.model.entity.QuizQuestionOptions;
 import com.example.vocabmaster.model.entity.TopicEntity;
 import com.example.vocabmaster.model.entity.VocabEntity;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
-import java.util.Objects;
+import java.util.Locale;
+import java.util.Set;
 
 /**
  * Controller điều phối luồng làm bài tập trắc nghiệm / kiểm tra từ vựng.
  * Quản lý danh sách câu hỏi, sinh ngẫu nhiên 4 đáp án A/B/C/D, kiểm tra kết quả và ghi nhận điểm số.
  */
 public class PracticeController {
+
+    private static final String TAG = "PracticeController";
 
     private final TopicEntity topic;
     private final boolean isExam;
@@ -26,6 +33,7 @@ public class PracticeController {
     private int questionIndex = 0;
     private int correctAnswersCount = 0;
     private boolean sessionFinished = false;
+    private QuizQuestionOptions currentQuestionOptions;
 
     /**
      * Khởi tạo PracticeController theo chủ đề hoặc bài kiểm tra tổng hợp.
@@ -65,33 +73,80 @@ public class PracticeController {
             rawVocabs = allVocabs;
         }
 
+        int placeholderSkippedCount = 0;
         List<VocabEntity> filtered = new ArrayList<>();
         if (isExam) {
             for (VocabEntity v : rawVocabs) {
+                if (v == null) continue;
+                if (!isValidMeaning(v.getMeaning())) {
+                    if (isPlaceholderMeaning(v.getMeaning())) {
+                        placeholderSkippedCount++;
+                    }
+                    continue;
+                }
                 if (v.isLearned()) {
                     filtered.add(v);
                 }
             }
             if (filtered.isEmpty()) {
-                filtered.addAll(rawVocabs);
+                for (VocabEntity v : rawVocabs) {
+                    if (v != null && isValidMeaning(v.getMeaning())) {
+                        filtered.add(v);
+                    }
+                }
             }
         } else {
-            filtered.addAll(rawVocabs);
+            for (VocabEntity v : rawVocabs) {
+                if (v == null) continue;
+                if (!isValidMeaning(v.getMeaning())) {
+                    if (isPlaceholderMeaning(v.getMeaning())) {
+                        placeholderSkippedCount++;
+                    }
+                    continue;
+                }
+                filtered.add(v);
+            }
+        }
+
+        if (placeholderSkippedCount > 0) {
+            safeLogWarning("Skipped " + placeholderSkippedCount
+                    + " vocab(s) with placeholder '[' meaning; please update placeholder meanings in vocabulary_app.db.");
         }
 
         Collections.shuffle(filtered);
         int maxQuestions = isExam ? 20 : 10;
         if (filtered.size() > maxQuestions) {
-            filtered = filtered.subList(0, maxQuestions);
+            filtered = new ArrayList<>(filtered.subList(0, maxQuestions));
         }
         this.sessionVocabs = filtered;
+    }
+
+    public static boolean isPlaceholderMeaning(String meaning) {
+        return meaning != null && meaning.trim().startsWith("[");
+    }
+
+    public static boolean isValidMeaning(String meaning) {
+        if (meaning == null) return false;
+        String trimmed = meaning.trim();
+        return !trimmed.isEmpty() && !trimmed.startsWith("[");
+    }
+
+    private static void safeLogWarning(String message) {
+        try {
+            Log.w(TAG, message);
+        } catch (Throwable ignored) {
+            // Ignored in pure JVM unit tests where android.util.Log is not mocked
+        }
     }
 
     /**
      * Tạo một PracticeController mới cho việc làm lại (Retry) với giữ nguyên danh sách từ vựng ban đầu.
      */
     public PracticeController createRetryController() {
-        return new PracticeController(topic, isExam, topicController, learningProgressController, dailyProgressManager, customVocabs != null ? customVocabs : sessionVocabs, sessionTitle);
+        List<VocabEntity> retrySource = customVocabs != null
+                ? customVocabs
+                : (topicController == null ? sessionVocabs : null);
+        return new PracticeController(topic, isExam, topicController, learningProgressController, dailyProgressManager, retrySource, sessionTitle);
     }
 
     /**
@@ -119,36 +174,102 @@ public class PracticeController {
     }
 
     /**
-     * Tạo ngẫu nhiên 4 đáp án trắc nghiệm A/B/C/D (1 đáp án đúng + 3 đáp án sai xáo trộn).
+     * Tạo ngẫu nhiên 4 đáp án trắc nghiệm A/B/C/D kèm chỉ số đáp án đúng và chuỗi đáp án đã chuẩn hóa.
      */
-    public List<String> generateOptionsForCurrentQuestion() {
+    public QuizQuestionOptions generateQuizQuestionOptions() {
         VocabEntity current = getCurrentQuestion();
-        if (current == null) return new ArrayList<>();
-
-        List<String> options = new ArrayList<>();
-        String correctAnswer = current.getMeaning();
-        if (correctAnswer != null && !correctAnswer.trim().isEmpty()) {
-            options.add(correctAnswer);
+        if (current == null || !isValidMeaning(current.getMeaning())) {
+            currentQuestionOptions = new QuizQuestionOptions(Collections.emptyList(), -1, "");
+            return currentQuestionOptions;
         }
 
-        List<String> wrongAnswers = new ArrayList<>();
+        String correctAnswer = current.getMeaning().trim();
+        String normalizedCorrect = correctAnswer.toLowerCase(Locale.ROOT);
+
+        List<String> options = new ArrayList<>();
+        options.add(correctAnswer);
+
+        Set<String> usedNormalizedMeanings = new HashSet<>();
+        usedNormalizedMeanings.add(normalizedCorrect);
+
+        List<String> sameTopicDistractors = new ArrayList<>();
+        List<String> otherTopicDistractors = new ArrayList<>();
+
         if (allVocabs != null) {
             for (VocabEntity v : allVocabs) {
-                if (v == null) continue;
-                String meaning = v.getMeaning();
-                if (meaning != null && !meaning.trim().isEmpty()
-                        && !Objects.equals(meaning, correctAnswer)
-                        && !wrongAnswers.contains(meaning)) {
-                    wrongAnswers.add(meaning);
+                if (v == null || v == current) continue;
+                if (v.getId() != 0 && current.getId() != 0 && v.getId() == current.getId()) continue;
+                if (!isValidMeaning(v.getMeaning())) continue;
+
+                String candidateMeaning = v.getMeaning().trim();
+                String normalized = candidateMeaning.toLowerCase(Locale.ROOT);
+                if (usedNormalizedMeanings.contains(normalized)) continue;
+
+                if (v.getTopicId() == current.getTopicId()) {
+                    sameTopicDistractors.add(candidateMeaning);
+                } else {
+                    otherTopicDistractors.add(candidateMeaning);
                 }
             }
         }
-        Collections.shuffle(wrongAnswers);
-        for (int i = 0; i < Math.min(3, wrongAnswers.size()); i++) {
-            options.add(wrongAnswers.get(i));
+
+        Collections.shuffle(sameTopicDistractors);
+        Collections.shuffle(otherTopicDistractors);
+
+        List<String> pool = new ArrayList<>(sameTopicDistractors.size() + otherTopicDistractors.size());
+        pool.addAll(sameTopicDistractors);
+        pool.addAll(otherTopicDistractors);
+
+        for (String distractor : pool) {
+            if (options.size() >= 4) break;
+            String normalized = distractor.toLowerCase(Locale.ROOT);
+            if (usedNormalizedMeanings.add(normalized)) {
+                options.add(distractor);
+            }
         }
+
         Collections.shuffle(options);
-        return options;
+        int correctOptionIndex = -1;
+        for (int i = 0; i < options.size(); i++) {
+            if (options.get(i).equalsIgnoreCase(correctAnswer)) {
+                correctOptionIndex = i;
+                break;
+            }
+        }
+
+        currentQuestionOptions = new QuizQuestionOptions(options, correctOptionIndex, correctAnswer);
+        return currentQuestionOptions;
+    }
+
+    /**
+     * Tạo ngẫu nhiên 4 đáp án trắc nghiệm A/B/C/D (1 đáp án đúng + 3 đáp án sai xáo trộn).
+     */
+    public List<String> generateOptionsForCurrentQuestion() {
+        return new ArrayList<>(generateQuizQuestionOptions().getOptions());
+    }
+
+    public QuizQuestionOptions getCurrentQuestionOptions() {
+        return currentQuestionOptions;
+    }
+
+    /**
+     * Kiểm tra đáp án theo vị trí thẻ chọn so với QuizQuestionOptions đã sinh.
+     */
+    public boolean checkAnswer(int selectedOptionIndex, QuizQuestionOptions questionOptions) {
+        VocabEntity current = getCurrentQuestion();
+        if (current == null || questionOptions == null) return false;
+
+        boolean isCorrect = selectedOptionIndex >= 0
+                && selectedOptionIndex == questionOptions.getCorrectOptionIndex();
+        if (!isCorrect && selectedOptionIndex >= 0 && selectedOptionIndex < questionOptions.getOptions().size()) {
+            String selectedText = questionOptions.getOptions().get(selectedOptionIndex);
+            isCorrect = current.getMeaning() != null
+                    && selectedText != null
+                    && current.getMeaning().trim().equalsIgnoreCase(selectedText.trim());
+        }
+
+        recordAnswerResult(current, isCorrect);
+        return isCorrect;
     }
 
     /**
@@ -161,14 +282,20 @@ public class PracticeController {
         String correctAnswer = current.getMeaning();
         boolean isCorrect = correctAnswer != null
                 && !correctAnswer.trim().isEmpty()
-                && Objects.equals(correctAnswer, selectedAnswer);
+                && selectedAnswer != null
+                && correctAnswer.trim().equalsIgnoreCase(selectedAnswer.trim());
+
+        recordAnswerResult(current, isCorrect);
+        return isCorrect;
+    }
+
+    private void recordAnswerResult(VocabEntity current, boolean isCorrect) {
         if (isCorrect) {
             correctAnswersCount++;
         }
         if (learningProgressController != null) {
-            learningProgressController.recordAnswer(current.getId(), current.getTopicId(), isCorrect);
+            learningProgressController.recordAnswer(current.getId(), current.getTopicId(), isCorrect, dailyProgressManager);
         }
-        return isCorrect;
     }
 
     /**
@@ -176,6 +303,7 @@ public class PracticeController {
      */
     public void advanceToNextQuestion() {
         questionIndex++;
+        currentQuestionOptions = null;
         if (isSessionCompleted()) {
             finishSession();
         }

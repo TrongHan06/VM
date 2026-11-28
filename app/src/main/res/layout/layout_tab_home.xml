@@ -309,10 +309,10 @@
                                 android:layout_weight="1" />
 
                             <com.google.android.material.card.MaterialCardView
-                                android:layout_width="20dp"
-                                android:layout_height="20dp"
+                                android:layout_width="22dp"
+                                android:layout_height="22dp"
                                 app:cardBackgroundColor="#E11D48"
-                                app:cardCornerRadius="50dp"
+                                app:cardCornerRadius="11dp"
                                 app:cardElevation="0dp"
                                 app:strokeWidth="0dp">
 
@@ -321,6 +321,7 @@
                                     android:layout_width="match_parent"
                                     android:layout_height="match_parent"
                                     android:gravity="center"
+                                    android:includeFontPadding="false"
                                     android:text="0"
                                     android:textColor="@android:color/white"
                                     android:textSize="11sp"
@@ -393,10 +394,10 @@
                                 android:layout_weight="1" />
 
                             <com.google.android.material.card.MaterialCardView
-                                android:layout_width="20dp"
-                                android:layout_height="20dp"
+                                android:layout_width="22dp"
+                                android:layout_height="22dp"
                                 app:cardBackgroundColor="#4338CA"
-                                app:cardCornerRadius="50dp"
+                                app:cardCornerRadius="11dp"
                                 app:cardElevation="0dp"
                                 app:strokeWidth="0dp">
 
@@ -405,6 +406,7 @@
                                     android:layout_width="match_parent"
                                     android:layout_height="match_parent"
                                     android:gravity="center"
+                                    android:includeFontPadding="false"
                                     android:text="0"
                                     android:textColor="@android:color/white"
                                     android:textSize="11sp"

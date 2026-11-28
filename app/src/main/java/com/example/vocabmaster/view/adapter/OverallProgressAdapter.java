@@ -14,6 +14,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.example.vocabmaster.R;
 import com.example.vocabmaster.model.entity.TopicEntity;
 import com.example.vocabmaster.view.dialog.AppInfoDialogView;
+import com.example.vocabmaster.view.helper.TopicIconHelper;
 import com.google.android.material.progressindicator.LinearProgressIndicator;
 
 import java.util.ArrayList;
@@ -65,7 +66,7 @@ public class OverallProgressAdapter extends ListAdapter<TopicEntity, OverallProg
         TopicEntity topic = getItem(position);
         holder.tvTitle.setText(topic.getTitle());
         holder.tvSub.setText(topic.getSubTitle());
-        holder.imgIcon.setImageResource(topic.getIconResId());
+        holder.imgIcon.setImageResource(TopicIconHelper.resolveIconResId(topic));
 
         int percent = calculator != null ? calculator.calculatePercent(topic.getId()) : 0;
         holder.tvPercent.setText(percent + "%");

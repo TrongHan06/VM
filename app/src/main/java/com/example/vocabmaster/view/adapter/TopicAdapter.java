@@ -15,6 +15,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.example.vocabmaster.R;
 import com.example.vocabmaster.model.entity.TopicEntity;
 import com.example.vocabmaster.model.entity.TopicProgressItem;
+import com.example.vocabmaster.view.helper.TopicIconHelper;
 import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.progressindicator.LinearProgressIndicator;
 
@@ -86,7 +87,7 @@ public class TopicAdapter extends ListAdapter<TopicEntity, TopicAdapter.TopicVie
 
         holder.tvTitle.setText(topic.getTitle());
         holder.tvSubTitle.setText(topic.getSubTitle());
-        holder.imgIcon.setImageResource(topic.getIconResId());
+        holder.imgIcon.setImageResource(TopicIconHelper.resolveIconResId(topic));
 
         int total = topic.getTotalCount() > 0 ? topic.getTotalCount() : 1;
         int learned = topic.getLearnedCount();

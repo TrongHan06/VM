@@ -25,6 +25,9 @@ import com.google.android.material.textfield.TextInputEditText;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Lớp View quản lý các BottomSheetDialog liên quan đến Từ vựng.
@@ -50,6 +53,15 @@ public class VocabDialogView {
 
     public interface OnSaveAddVocabListener {
         void onSaveVocab(VocabEntity newVocab);
+    }
+
+    public interface AddVocabDialogResult {
+        void onSuccess();
+        void onError(String message);
+    }
+
+    public interface OnSaveAddVocabWithCallbackListener {
+        void onSaveVocab(VocabEntity newVocab, AddVocabDialogResult resultCallback);
     }
 
     public interface OnStartRecordingListener {
@@ -101,45 +113,77 @@ public class VocabDialogView {
 
         final List<VocabEntity> currentResults = new ArrayList<>();
         final VocabAdapter[] adapter = new VocabAdapter[1];
+        final android.os.Handler searchHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+        final ExecutorService searchExecutor = Executors.newSingleThreadExecutor();
+        final AtomicInteger searchSequence = new AtomicInteger(0);
+        final boolean[] isDismissed = {false};
+
+        adapter[0] = new VocabAdapter(currentResults,
+                vocab -> {
+                    if (speechListener != null) speechListener.onSpeak(vocab.getWord());
+                },
+                (vocab, isFav) -> {
+                    if (favoriteListener != null) favoriteListener.onFavoriteToggle(vocab, isFav);
+                }
+        );
+        adapter[0].setOnVocabClickListener(vocab -> {
+            if (vocabClickListener != null) {
+                vocabClickListener.onVocabClick(vocab);
+            } else {
+                showWordDetailDialog(context, vocab, speechListener, favoriteListener, null, null);
+            }
+        });
+        if (rvSearchResults != null) rvSearchResults.setAdapter(adapter[0]);
 
         Runnable performSearch = () -> {
-            String query = etSearchQuery != null && etSearchQuery.getText() != null ? etSearchQuery.getText().toString().trim() : "";
-            List<VocabEntity> results = queryProvider.search(query);
-            currentResults.clear();
-            if (results != null) currentResults.addAll(results);
+            if (isDismissed[0]) return;
+            final String query = etSearchQuery != null && etSearchQuery.getText() != null
+                    ? etSearchQuery.getText().toString().trim()
+                    : "";
+            final int requestId = searchSequence.incrementAndGet();
 
-            if (tvEmptySearch != null) {
-                tvEmptySearch.setVisibility(currentResults.isEmpty() ? View.VISIBLE : View.GONE);
-            }
-            if (tvSearchCount != null) {
-                if (query.isEmpty()) {
-                    tvSearchCount.setText("Tìm thấy " + currentResults.size() + " từ vựng");
-                } else {
-                    tvSearchCount.setText("Kết quả tìm kiếm cho \"" + query + "\": " + currentResults.size() + " từ");
-                }
+            if (tvSearchCount != null && !query.isEmpty()) {
+                tvSearchCount.setText("Đang tìm kiếm \"" + query + "\"...");
             }
 
-            if (adapter[0] == null) {
-                adapter[0] = new VocabAdapter(currentResults,
-                        vocab -> {
-                            if (speechListener != null) speechListener.onSpeak(vocab.getWord());
-                        },
-                        (vocab, isFav) -> {
-                            if (favoriteListener != null) favoriteListener.onFavoriteToggle(vocab, isFav);
-                        }
-                );
-                adapter[0].setOnVocabClickListener(vocab -> {
-                    if (vocabClickListener != null) {
-                        vocabClickListener.onVocabClick(vocab);
+            try {
+                searchExecutor.execute(() -> {
+                    List<VocabEntity> rawResults = queryProvider.search(query);
+                    final List<VocabEntity> limitedResults;
+                    if (rawResults == null) {
+                        limitedResults = new ArrayList<>();
+                    } else if (query.isEmpty() && rawResults.size() > 50) {
+                        limitedResults = new ArrayList<>(rawResults.subList(0, 50));
                     } else {
-                        showWordDetailDialog(context, vocab, speechListener, favoriteListener, null, null);
+                        limitedResults = new ArrayList<>(rawResults);
                     }
+
+                    searchHandler.post(() -> {
+                        if (isDismissed[0] || requestId != searchSequence.get()) return;
+                        currentResults.clear();
+                        currentResults.addAll(limitedResults);
+
+                        if (tvEmptySearch != null) {
+                            tvEmptySearch.setVisibility(currentResults.isEmpty() ? View.VISIBLE : View.GONE);
+                        }
+                        if (tvSearchCount != null) {
+                            if (query.isEmpty()) {
+                                tvSearchCount.setText("Gợi ý " + currentResults.size() + " từ vựng (nhập từ khóa để tìm kiếm)");
+                            } else {
+                                tvSearchCount.setText("Kết quả tìm kiếm cho \"" + query + "\": " + currentResults.size() + " từ");
+                            }
+                        }
+                        if (adapter[0] != null) {
+                            adapter[0].updateData(currentResults);
+                        }
+                    });
                 });
-                if (rvSearchResults != null) rvSearchResults.setAdapter(adapter[0]);
-            } else {
-                adapter[0].updateData(currentResults);
+            } catch (Exception ignored) {
             }
         };
+
+        final Runnable[] searchRunnable = new Runnable[1];
+        searchRunnable[0] = performSearch;
 
         if (etSearchQuery != null) {
             if (initialQuery != null && !initialQuery.isEmpty()) {
@@ -150,7 +194,8 @@ public class VocabDialogView {
             etSearchQuery.addTextChangedListener(new android.text.TextWatcher() {
                 @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
                 @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
-                    performSearch.run();
+                    searchHandler.removeCallbacks(searchRunnable[0]);
+                    searchHandler.postDelayed(searchRunnable[0], 250);
                 }
                 @Override public void afterTextChanged(android.text.Editable s) {}
             });
@@ -170,6 +215,9 @@ public class VocabDialogView {
         }
 
         dialog.setOnDismissListener(d -> {
+            isDismissed[0] = true;
+            searchHandler.removeCallbacksAndMessages(null);
+            searchExecutor.shutdownNow();
             if (dismissListener != null) dismissListener.onDismiss();
         });
 
@@ -257,7 +305,7 @@ public class VocabDialogView {
         }
 
         if (btnDeleteWord != null) {
-            boolean isCustomWord = vocab.isCustom() || vocab.getId() > 120;
+            boolean isCustomWord = vocab.isCustom();
             btnDeleteWord.setVisibility(isCustomWord ? View.VISIBLE : View.GONE);
             if (isCustomWord) {
                 btnDeleteWord.setOnClickListener(v -> {
@@ -281,6 +329,16 @@ public class VocabDialogView {
      * Hiển thị BottomSheetDialog thêm từ vựng mới thủ công vào Database.
      */
     public static void showAddVocabDialog(Context context, List<TopicEntity> topics, OnSaveAddVocabListener saveListener) {
+        showAddVocabDialog(context, topics, (newVocab, resultCallback) -> {
+            if (saveListener != null) saveListener.onSaveVocab(newVocab);
+            resultCallback.onSuccess();
+        });
+    }
+
+    /**
+     * Hiển thị BottomSheetDialog thêm từ vựng mới thủ công kèm callback kiểm tra trùng lặp.
+     */
+    public static void showAddVocabDialog(Context context, List<TopicEntity> topics, OnSaveAddVocabWithCallbackListener saveListener) {
         if (context == null) return;
 
         BottomSheetDialog dialog = new BottomSheetDialog(context);
@@ -332,8 +390,29 @@ public class VocabDialogView {
 
                 VocabEntity newVocab = new VocabEntity(topicId, word, phonetic, meaning, exampleEn, exampleVi, false, false);
                 newVocab.setCustom(true);
-                if (saveListener != null) saveListener.onSaveVocab(newVocab);
-                dialog.dismiss();
+
+                if (saveListener == null) {
+                    dialog.dismiss();
+                    return;
+                }
+
+                btnSaveVocab.setEnabled(false);
+                saveListener.onSaveVocab(newVocab, new AddVocabDialogResult() {
+                    @Override
+                    public void onSuccess() {
+                        if (dialog.isShowing()) {
+                            dialog.dismiss();
+                        }
+                    }
+
+                    @Override
+                    public void onError(String message) {
+                        btnSaveVocab.setEnabled(true);
+                        if (message != null && !message.trim().isEmpty()) {
+                            Toast.makeText(context, message, Toast.LENGTH_LONG).show();
+                        }
+                    }
+                });
             });
         }
 
