@@ -12,6 +12,7 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.example.vocabmaster.R;
+import com.example.vocabmaster.controller.AuthSessionManager;
 import com.example.vocabmaster.controller.DailyProgressManager;
 import com.example.vocabmaster.controller.FirebaseSyncController;
 import com.example.vocabmaster.model.entity.ProficiencyReport;
@@ -102,13 +103,10 @@ public class AppInfoDialogView {
         setTransparentBackground(dialog);
 
         FirebaseSyncController syncController = FirebaseSyncController.getInstance();
+        AuthSessionManager sessionManager = syncController.getAuthSessionManager(context);
 
         View layoutLoggedOut = sheetView.findViewById(R.id.layoutAuthLoggedOut);
         View layoutLoggedIn = sheetView.findViewById(R.id.layoutAuthLoggedIn);
-        ChipGroup chipGroupMode = sheetView.findViewById(R.id.chipGroupAuthMode);
-        com.google.android.material.textfield.TextInputEditText etEmail = sheetView.findViewById(R.id.etAuthEmail);
-        com.google.android.material.textfield.TextInputEditText etPassword = sheetView.findViewById(R.id.etAuthPassword);
-        com.google.android.material.button.MaterialButton btnSubmit = sheetView.findViewById(R.id.btnAuthSubmit);
         View btnAuthGoogle = sheetView.findViewById(R.id.btnAuthGoogle);
 
         TextView tvUserEmail = sheetView.findViewById(R.id.tvAuthUserEmail);
@@ -130,55 +128,6 @@ public class AppInfoDialogView {
 
         updateState.run();
 
-        if (chipGroupMode != null && btnSubmit != null) {
-            chipGroupMode.setOnCheckedStateChangeListener((group, checkedIds) -> {
-                if (!checkedIds.isEmpty() && checkedIds.get(0) == R.id.chipModeSignUp) {
-                    btnSubmit.setText("Đăng ký tài khoản");
-                } else {
-                    btnSubmit.setText("Đăng nhập");
-                }
-            });
-        }
-
-        if (btnSubmit != null) {
-            btnSubmit.setOnClickListener(v -> {
-                String email = etEmail != null && etEmail.getText() != null ? etEmail.getText().toString().trim() : "";
-                String password = etPassword != null && etPassword.getText() != null ? etPassword.getText().toString().trim() : "";
-
-                boolean isSignUp = chipGroupMode != null && chipGroupMode.getCheckedChipId() == R.id.chipModeSignUp;
-
-                FirebaseSyncController.AuthCallback authCallback = new FirebaseSyncController.AuthCallback() {
-                    @Override
-                    public void onSuccess(FirebaseUser user) {
-                        Toast.makeText(context, (isSignUp ? "Đăng ký thành công!" : "Đăng nhập thành công!"), Toast.LENGTH_SHORT).show();
-                        updateState.run();
-                        syncController.syncAllFromCloud(context, manager, new FirebaseSyncController.SyncCallback() {
-                            @Override
-                            public void onSuccess() {
-                                Toast.makeText(context, "Đã đồng bộ dữ liệu từ Cloud!", Toast.LENGTH_SHORT).show();
-                                if (syncListener != null) syncListener.onSyncCompleted();
-                            }
-                            @Override
-                            public void onError(String errorMessage) {
-                                Toast.makeText(context, "Đồng bộ thất bại: " + errorMessage, Toast.LENGTH_SHORT).show();
-                            }
-                        });
-                    }
-
-                    @Override
-                    public void onError(String errorMessage) {
-                        Toast.makeText(context, "Lỗi: " + errorMessage, Toast.LENGTH_LONG).show();
-                    }
-                };
-
-                if (isSignUp) {
-                    syncController.signUp(email, password, authCallback);
-                } else {
-                    syncController.signIn(email, password, authCallback);
-                }
-            });
-        }
-
         if (btnAuthGoogle != null) {
             btnAuthGoogle.setOnClickListener(v -> {
                 if (googleSignInListener != null) {
@@ -190,12 +139,18 @@ public class AppInfoDialogView {
 
         if (btnSyncNow != null) {
             btnSyncNow.setOnClickListener(v -> {
+                String currentUid = syncController.getCurrentUid();
+                if (currentUid != null && AuthSessionManager.OWNER_GUEST.equals(sessionManager.getLocalOwnerUid())
+                        && !sessionManager.hasGuestData()) {
+                    sessionManager.setLocalOwnerUid(currentUid);
+                }
                 Toast.makeText(context, "Đang đồng bộ dữ liệu...", Toast.LENGTH_SHORT).show();
                 syncController.syncAllFromCloud(context, manager, new FirebaseSyncController.SyncCallback() {
                     @Override
                     public void onSuccess() {
                         Toast.makeText(context, "Đã đồng bộ dữ liệu Cloud & Room thành công!", Toast.LENGTH_SHORT).show();
                         if (syncListener != null) syncListener.onSyncCompleted();
+                        updateState.run();
                     }
 
                     @Override
@@ -208,9 +163,18 @@ public class AppInfoDialogView {
 
         if (btnSignOut != null) {
             btnSignOut.setOnClickListener(v -> {
+                btnSignOut.setEnabled(false);
+                if (syncController.isLoggedIn()) {
+                    syncController.pushDailySettings(manager);
+                }
                 syncController.signOut(context);
-                Toast.makeText(context, "Đã đăng xuất tài khoản!", Toast.LENGTH_SHORT).show();
-                updateState.run();
+                syncController.resetLocalUserDataAsync(context, manager, () -> {
+                    sessionManager.clearSession();
+                    btnSignOut.setEnabled(true);
+                    Toast.makeText(context, "Đã đăng xuất và xóa dữ liệu tài khoản trên thiết bị!", Toast.LENGTH_SHORT).show();
+                    updateState.run();
+                    if (syncListener != null) syncListener.onSyncCompleted();
+                });
             });
         }
 

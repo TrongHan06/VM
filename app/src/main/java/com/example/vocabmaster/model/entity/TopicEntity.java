@@ -5,6 +5,7 @@ import androidx.room.Entity;
 import androidx.room.PrimaryKey;
 
 import com.example.vocabmaster.R;
+import com.example.vocabmaster.view.helper.TopicIconHelper;
 
 @Entity(tableName = "topics")
 public class TopicEntity {
@@ -45,25 +46,7 @@ public class TopicEntity {
     public void setTotalCount(int totalCount) { this.totalCount = totalCount; }
 
     public int getIconResId() {
-        if (iconResId == 0 && title != null) {
-            switch (title.trim()) {
-                case "Gia đình":
-                    return R.drawable.ic_family;
-                case "Trường học":
-                    return R.drawable.ic_school;
-                case "Công việc":
-                    return R.drawable.ic_congviec;
-                case "Đồ ăn":
-                    return R.drawable.ic_doan;
-                case "Du lịch":
-                    return R.drawable.ic_dulich;
-                case "Công nghệ":
-                    return R.drawable.ic_tech;
-                default:
-                    return R.drawable.ic_home;
-            }
-        }
-        return iconResId != 0 ? iconResId : R.drawable.ic_home;
+        return TopicIconHelper.resolveIconResId(iconResId, title);
     }
 
     public void setIconResId(int iconResId) { this.iconResId = iconResId; }

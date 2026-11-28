@@ -1,5 +1,7 @@
 package com.example.vocabmaster.controller;
 
+import com.example.vocabmaster.model.entity.VocabEntity;
+
 import org.junit.Before;
 import org.junit.Test;
 
@@ -40,21 +42,110 @@ public class FirebaseSyncLogicTest {
 
     @Test
     public void settingsSyncDirection_respectsTimestampsAndNewDeviceDefaults() {
-        // Fresh device (localUpdatedAt == 0) vs existing cloud doc (cloudUpdatedAt == 5000) -> pull
         assertTrue(FirebaseSyncController.shouldPullSettings(true, 5000L, 0L));
         assertFalse(FirebaseSyncController.shouldPushSettings(true, 5000L, 0L));
 
-        // Missing cloud doc -> push
         assertFalse(FirebaseSyncController.shouldPullSettings(false, 0L, 0L));
         assertTrue(FirebaseSyncController.shouldPushSettings(false, 0L, 0L));
 
-        // Local newer than cloud -> push
         assertFalse(FirebaseSyncController.shouldPullSettings(true, 5000L, 8000L));
         assertTrue(FirebaseSyncController.shouldPushSettings(true, 5000L, 8000L));
 
-        // Equal timestamps -> no-op
         assertFalse(FirebaseSyncController.shouldPullSettings(true, 5000L, 5000L));
         assertFalse(FirebaseSyncController.shouldPushSettings(true, 5000L, 5000L));
+    }
+
+    @Test
+    public void mergeDailySettings_changingTtsLocallyDoesNotOverwriteCloudTodayWordsWithZero() {
+        String today = manager.getTodayDate();
+        // Local changed TTS (localUpdatedAt=8000 > cloudUpdatedAt=5000), local todayWordsCount=0, Cloud has todayWordsCount=6
+        FirebaseSyncController.DailySettingsMergeDecision decision =
+                FirebaseSyncController.evaluateDailySettingsMerge(
+                        true,
+                        5000L,
+                        8000L,
+                        today,
+                        today,
+                        0,
+                        6,
+                        1,
+                        4,
+                        0L
+                );
+
+        assertEquals(6, decision.mergedTodayWords);
+        assertEquals(4, decision.mergedTotalQuiz);
+        assertFalse(decision.shouldPullSettingsFields);
+        assertTrue(decision.needsPushBack);
+    }
+
+    @Test
+    public void mergeDailySettings_localHigherTodayProgressPushesBackEvenWhenCloudSettingsNewer() {
+        String today = manager.getTodayDate();
+        // Cloud has newer settings (cloudUpdatedAt=9000 > localUpdatedAt=2000), but local has more learned words today (9 > 3)
+        FirebaseSyncController.DailySettingsMergeDecision decision =
+                FirebaseSyncController.evaluateDailySettingsMerge(
+                        true,
+                        9000L,
+                        2000L,
+                        today,
+                        today,
+                        9,
+                        3,
+                        5,
+                        2,
+                        0L
+                );
+
+        assertTrue(decision.shouldPullSettingsFields);
+        assertEquals(9, decision.mergedTodayWords);
+        assertEquals(5, decision.mergedTotalQuiz);
+        assertTrue(decision.needsPushBack);
+    }
+
+    @Test
+    public void mergeDailySettings_staleCloudTodayDateKeepsLocalTodayWordsAndPushesBack() {
+        String today = manager.getTodayDate();
+        FirebaseSyncController.DailySettingsMergeDecision decision =
+                FirebaseSyncController.evaluateDailySettingsMerge(
+                        true,
+                        9000L,
+                        2000L,
+                        today,
+                        "1999-12-31",
+                        4,
+                        15,
+                        2,
+                        7,
+                        0L
+                );
+
+        assertTrue(decision.shouldPullSettingsFields);
+        assertEquals(4, decision.mergedTodayWords);
+        assertEquals(7, decision.mergedTotalQuiz);
+        assertTrue(decision.needsPushBack);
+    }
+
+    @Test
+    public void mergeDailySettings_activeClearHistoryOverridesCloudQuizCountAndPushesZero() {
+        String today = manager.getTodayDate();
+        FirebaseSyncController.DailySettingsMergeDecision decision =
+                FirebaseSyncController.evaluateDailySettingsMerge(
+                        true,
+                        5000L,
+                        8000L,
+                        today,
+                        today,
+                        3,
+                        3,
+                        0,
+                        10,
+                        8000L
+                );
+
+        assertEquals(0, decision.mergedTotalQuiz);
+        assertTrue(decision.needsPushBack);
+        assertTrue(decision.clearQuizHistoryFlagAfterMerge);
     }
 
     @Test
@@ -74,7 +165,7 @@ public class FirebaseSyncLogicTest {
                 1.25f,
                 manager.getTodayDate(),
                 12,
-                4, // local is 6 -> Math.max keeps 6
+                4,
                 7,
                 45,
                 true,
@@ -110,7 +201,7 @@ public class FirebaseSyncLogicTest {
                 20,
                 "US",
                 0.75f,
-                "1999-12-31", // stale date from cloud
+                "1999-12-31",
                 19,
                 9,
                 20,
@@ -131,15 +222,32 @@ public class FirebaseSyncLogicTest {
     }
 
     @Test
-    public void customVocab_flagHandlingAndOfflineMergePreservesLocalLearnedStatus() {
-        com.example.vocabmaster.model.entity.VocabEntity v = new com.example.vocabmaster.model.entity.VocabEntity(
-                1, "CustomWord", "/ipa/", "Meaning", null, null, false, false);
-        v.setCustom(true);
-        assertTrue(v.isCustom());
+    public void mergeCustomVocabFields_neverOverwritesBuiltInWordAndPreservesLearnedStatus() {
+        VocabEntity builtIn = new VocabEntity(1, "Algorithm", "/ˈælɡərɪðəm/", "Thuật toán", "Ex", "Vd", true, false);
+        builtIn.setId(500);
+        builtIn.setCustom(false);
 
-        boolean localLearned = true;
-        boolean cloudLearned = false;
-        boolean mergedLearned = localLearned || cloudLearned;
-        assertTrue(mergedLearned);
+        VocabEntity mergedBuiltIn = FirebaseSyncController.mergeCustomVocabFields(
+                builtIn, 1, "Algorithm", "/fake/", "Nghĩa giả bị ghi đè", "Fake", "Fake", "v", "C2", false, true
+        );
+
+        assertFalse(mergedBuiltIn.isCustom());
+        assertEquals("Thuật toán", mergedBuiltIn.getMeaning());
+        assertTrue(mergedBuiltIn.isLearned());
+        assertTrue(mergedBuiltIn.isFavorite());
+
+        VocabEntity custom = new VocabEntity(1, "CustomWord", "/ipa/", "Old", null, null, true, false);
+        custom.setCustom(true);
+
+        VocabEntity mergedCustom = FirebaseSyncController.mergeCustomVocabFields(
+                custom, 1, "CustomWord", "/new/", "New", "Ex", "Vd", "v", "B2", false, true
+        );
+
+        assertTrue(mergedCustom.isCustom());
+        assertEquals("New", mergedCustom.getMeaning());
+        assertEquals("v", mergedCustom.getWordType());
+        assertEquals("B2", mergedCustom.getLevel());
+        assertTrue(mergedCustom.isLearned());
+        assertTrue(mergedCustom.isFavorite());
     }
 }

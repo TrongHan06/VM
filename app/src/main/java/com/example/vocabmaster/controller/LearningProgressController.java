@@ -1,6 +1,8 @@
 package com.example.vocabmaster.controller;
 
 import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
 
 import com.example.vocabmaster.model.database.AppDatabase;
 import com.example.vocabmaster.model.entity.DashboardStats;
@@ -12,30 +14,81 @@ import com.example.vocabmaster.model.entity.VocabEntity;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
 
 public class LearningProgressController {
 
     private final AppDatabase db;
+    private final AuthSessionManager authSessionManager;
+    private final ExecutorService executor = AppDatabase.getDbExecutor();
+    private final Handler mainHandler = createMainHandler();
+
+    private static Handler createMainHandler() {
+        try {
+            return new Handler(Looper.getMainLooper());
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
 
     public LearningProgressController(Context context) {
         this.db = context != null ? AppDatabase.getInstance(context) : null;
+        this.authSessionManager = context != null ? new AuthSessionManager(context) : null;
     }
 
     public void recordAnswer(int vocabId, int topicId, boolean isCorrect) {
-        if (db == null) return;
-        long now = System.currentTimeMillis();
-        LearningProgressEntity progress = db.learningProgressDao().getProgressByVocabId(vocabId);
+        recordAnswer(vocabId, topicId, isCorrect, null, null);
+    }
 
-        if (progress == null) {
-            progress = new LearningProgressEntity(vocabId, "LEARNING", 0, 0, now);
-        }
-        applySrsResult(progress, isCorrect, now);
-        db.learningProgressDao().insertProgress(progress);
+    public void recordAnswer(int vocabId, int topicId, boolean isCorrect, DailyProgressManager dailyProgressManager) {
+        recordAnswer(vocabId, topicId, isCorrect, dailyProgressManager, null);
+    }
 
-        VocabEntity v = db.vocabDao().getVocabById(vocabId);
-        if (v != null) {
-            FirebaseSyncController.getInstance().pushVocabState(v, progress);
+    public void recordAnswer(int vocabId, int topicId, boolean isCorrect, DailyProgressManager dailyProgressManager, Runnable onComplete) {
+        if (db == null) {
+            if (onComplete != null) onComplete.run();
+            return;
         }
+        executor.execute(() -> {
+            long now = System.currentTimeMillis();
+            LearningProgressEntity progress = db.learningProgressDao().getProgressByVocabId(vocabId);
+
+            if (progress == null) {
+                progress = new LearningProgressEntity(vocabId, "LEARNING", 0, 0, now);
+            }
+            applySrsResult(progress, isCorrect, now);
+            db.learningProgressDao().insertProgress(progress);
+
+            if (isCorrect) {
+                int updatedRows = db.vocabDao().markAsLearnedIfUnlearned(vocabId);
+                if (updatedRows > 0) {
+                    if (topicId > 0) {
+                        db.topicDao().updateTopicLearnedCount(topicId);
+                    }
+                    if (dailyProgressManager != null) {
+                        dailyProgressManager.incrementTodayWordsCount();
+                        FirebaseSyncController.getInstance().pushDailySettings(dailyProgressManager);
+                    }
+                }
+            }
+
+            if (authSessionManager != null) {
+                authSessionManager.markGuestDataModifiedIfGuest();
+            }
+
+            VocabEntity v = db.vocabDao().getVocabById(vocabId);
+            if (v != null) {
+                FirebaseSyncController.getInstance().pushVocabState(v, progress);
+            }
+
+            if (onComplete != null) {
+                if (mainHandler != null) {
+                    mainHandler.post(onComplete);
+                } else {
+                    onComplete.run();
+                }
+            }
+        });
     }
 
     public List<VocabEntity> getDueReviewVocabs() {
@@ -45,10 +98,11 @@ public class LearningProgressController {
     }
 
     public int getCountByStatus(String status) {
-        return db.learningProgressDao().getCountByStatus(status);
+        return db != null ? db.learningProgressDao().getCountByStatus(status) : 0;
     }
 
     public int calculateOverallAccuracy() {
+        if (db == null) return 0;
         int totalCorrect = db.learningProgressDao().getTotalCorrectCount();
         int totalWrong = db.learningProgressDao().getTotalWrongCount();
         int totalAttempts = totalCorrect + totalWrong;
@@ -61,19 +115,12 @@ public class LearningProgressController {
             return new DashboardStats(0, 0, 0, 0, 0, 0, 0, 10, 0, "");
         }
 
-        List<VocabEntity> allVocabs = topicController.getAllVocabs();
-        int learnedCount = 0;
-        int customCount = 0;
-        for (VocabEntity v : allVocabs) {
-            if (v.isLearned()) learnedCount++;
-            if (v.isCustom()) customCount++;
-        }
-
-        List<VocabEntity> wrongVocabs = topicController.getWrongVocabs();
-        int wrongCount = wrongVocabs != null ? wrongVocabs.size() : 0;
+        int learnedCount = db != null ? db.vocabDao().getLearnedWordsCount() : 0;
+        int customCount = db != null ? db.vocabDao().getCustomWordsCount() : 0;
+        int wrongCount = db != null ? db.learningProgressDao().getWrongWordsCount() : 0;
 
         int quizCompleted = dailyProgressManager.getTotalQuizCompleted();
-        int actualTotalCorrectQuiz = db.learningProgressDao().getTotalCorrectCount();
+        int actualTotalCorrectQuiz = db != null ? db.learningProgressDao().getTotalCorrectCount() : 0;
         int accuracy = calculateOverallAccuracy();
 
         int todayCount = dailyProgressManager.getTodayWordsCount();
@@ -89,6 +136,11 @@ public class LearningProgressController {
 
         return new DashboardStats(learnedCount, quizCompleted, actualTotalCorrectQuiz, accuracy,
                 wrongCount, customCount, todayCount, dailyGoal, dailyPercent, statusStr);
+    }
+
+    public ProficiencyReport getProficiencyReport() {
+        int totalVocabs = db != null ? db.vocabDao().getTotalVocabsCount() : 0;
+        return getProficiencyReport(totalVocabs);
     }
 
     public ProficiencyReport getProficiencyReport(int totalVocabs) {
@@ -160,23 +212,48 @@ public class LearningProgressController {
     }
 
     public void resetProgress(int vocabId, int topicId) {
-        if (db == null) return;
-        db.learningProgressDao().deleteProgressByVocabId(vocabId);
-        db.vocabDao().updateLearnedStatus(vocabId, false);
-        if (topicId > 0) {
-            db.topicDao().updateTopicLearnedCount(topicId);
+        resetProgress(vocabId, topicId, null);
+    }
+
+    public void resetProgress(int vocabId, int topicId, Runnable onComplete) {
+        if (db == null) {
+            if (onComplete != null) onComplete.run();
+            return;
         }
-        VocabEntity v = db.vocabDao().getVocabById(vocabId);
-        if (v != null) {
-            FirebaseSyncController.getInstance().pushVocabState(v, null);
-        }
+        executor.execute(() -> {
+            int resolvedTopicId = topicId;
+            if (resolvedTopicId <= 0) {
+                VocabEntity vTmp = db.vocabDao().getVocabById(vocabId);
+                if (vTmp != null) resolvedTopicId = vTmp.getTopicId();
+            }
+            db.learningProgressDao().deleteProgressByVocabId(vocabId);
+            db.vocabDao().updateLearnedStatus(vocabId, false);
+            if (resolvedTopicId > 0) {
+                db.topicDao().updateTopicLearnedCount(resolvedTopicId);
+            }
+            if (authSessionManager != null) {
+                authSessionManager.markGuestDataModifiedIfGuest();
+            }
+            VocabEntity v = db.vocabDao().getVocabById(vocabId);
+            if (v != null) {
+                FirebaseSyncController.getInstance().pushVocabState(v, null);
+            }
+            if (onComplete != null) {
+                if (mainHandler != null) {
+                    mainHandler.post(onComplete);
+                } else {
+                    onComplete.run();
+                }
+            }
+        });
     }
 
     public void resetProgress(int vocabId) {
-        if (db == null) return;
-        VocabEntity v = db.vocabDao().getVocabById(vocabId);
-        int topicId = v != null ? v.getTopicId() : 0;
-        resetProgress(vocabId, topicId);
+        resetProgress(vocabId, 0, null);
+    }
+
+    public void resetProgress(int vocabId, Runnable onComplete) {
+        resetProgress(vocabId, 0, onComplete);
     }
 
     /**

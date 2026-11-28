@@ -9,12 +9,12 @@ import android.widget.Toast;
 
 import com.example.vocabmaster.R;
 import com.example.vocabmaster.controller.PracticeController;
+import com.example.vocabmaster.model.entity.QuizQuestionOptions;
 import com.example.vocabmaster.model.entity.VocabEntity;
 import com.google.android.material.bottomsheet.BottomSheetBehavior;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 
 import java.util.List;
-import java.util.Objects;
 
 /**
  * Lớp View quản lý giao diện BottomSheetDialog làm bài tập trắc nghiệm và Dialog tổng kết điểm số.
@@ -161,8 +161,10 @@ public class PracticeDialogView {
                 });
             }
 
-            List<String> options = practiceController.generateOptionsForCurrentQuestion();
-            String correctAnswer = questionVocab.getMeaning();
+            final QuizQuestionOptions questionOptions = practiceController.generateQuizQuestionOptions();
+            List<String> options = questionOptions.getOptions();
+            int correctOptionIndex = questionOptions.getCorrectOptionIndex();
+            String correctAnswer = questionOptions.getCorrectAnswer();
 
             for (int i = 0; i < 4; i++) {
                 if (optionCards[i] != null) {
@@ -186,10 +188,7 @@ public class PracticeDialogView {
                             if (isAnswered[0]) return;
                             isAnswered[0] = true;
 
-                            CharSequence textSeq = optionTexts[index].getText();
-                            String selectedAnswer = textSeq != null ? textSeq.toString() : "";
-
-                            if (practiceController.checkAnswer(selectedAnswer)) {
+                            if (practiceController.checkAnswer(index, questionOptions)) {
                                 optionCards[index].setCardBackgroundColor(android.graphics.Color.parseColor("#DCFCE7"));
                                 optionCards[index].setStrokeColor(android.graphics.Color.parseColor("#16A34A"));
                                 if (optionBadges[index] != null) {
@@ -209,18 +208,25 @@ public class PracticeDialogView {
                                     tvExplanationResult.setText("Chưa chính xác!");
                                     tvExplanationResult.setTextColor(android.graphics.Color.parseColor("#DC2626"));
                                 }
-                                for (int j = 0; j < 4; j++) {
-                                    if (optionCards[j] != null
-                                            && optionCards[j].getVisibility() == View.VISIBLE
-                                            && optionTexts[j] != null
-                                            && optionTexts[j].getText() != null
-                                            && Objects.equals(optionTexts[j].getText().toString(), correctAnswer)) {
-                                        optionCards[j].setCardBackgroundColor(android.graphics.Color.parseColor("#DCFCE7"));
-                                        optionCards[j].setStrokeColor(android.graphics.Color.parseColor("#16A34A"));
-                                        if (optionBadges[j] != null) {
-                                            optionBadges[j].setTextColor(android.graphics.Color.parseColor("#16A34A"));
+                                int highlightIndex = correctOptionIndex;
+                                if (highlightIndex < 0 || highlightIndex >= 4 || optionCards[highlightIndex] == null) {
+                                    for (int j = 0; j < 4; j++) {
+                                        if (optionCards[j] != null
+                                                && optionCards[j].getVisibility() == View.VISIBLE
+                                                && optionTexts[j] != null
+                                                && optionTexts[j].getText() != null
+                                                && optionTexts[j].getText().toString().trim().equalsIgnoreCase(correctAnswer)) {
+                                            highlightIndex = j;
+                                            break;
                                         }
-                                        break;
+                                    }
+                                }
+                                if (highlightIndex >= 0 && highlightIndex < 4 && optionCards[highlightIndex] != null
+                                        && optionCards[highlightIndex].getVisibility() == View.VISIBLE) {
+                                    optionCards[highlightIndex].setCardBackgroundColor(android.graphics.Color.parseColor("#DCFCE7"));
+                                    optionCards[highlightIndex].setStrokeColor(android.graphics.Color.parseColor("#16A34A"));
+                                    if (optionBadges[highlightIndex] != null) {
+                                        optionBadges[highlightIndex].setTextColor(android.graphics.Color.parseColor("#16A34A"));
                                     }
                                 }
                             }

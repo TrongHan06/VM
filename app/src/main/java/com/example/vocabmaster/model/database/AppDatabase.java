@@ -17,6 +17,9 @@ import com.example.vocabmaster.model.entity.QuizResultEntity;
 import com.example.vocabmaster.model.entity.TopicEntity;
 import com.example.vocabmaster.model.entity.VocabEntity;
 
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
 @Database(entities = {
         TopicEntity.class,
         VocabEntity.class,
@@ -27,12 +30,17 @@ import com.example.vocabmaster.model.entity.VocabEntity;
 public abstract class AppDatabase extends RoomDatabase {
 
     private static volatile AppDatabase INSTANCE;
+    private static final ExecutorService DB_WRITE_EXECUTOR = Executors.newSingleThreadExecutor();
 
     public abstract TopicDao topicDao();
     public abstract VocabDao vocabDao();
     public abstract LearningProgressDao learningProgressDao();
     public abstract QuizDao quizDao();
     public abstract QuizResultDao quizResultDao();
+
+    public static ExecutorService getDbExecutor() {
+        return DB_WRITE_EXECUTOR;
+    }
 
     public static AppDatabase getInstance(Context context) {
         if (INSTANCE == null) {

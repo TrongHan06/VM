@@ -29,6 +29,9 @@ public interface TopicDao {
     @Query("UPDATE topics SET totalCount = (SELECT COUNT(*) FROM vocabularies WHERE topic_id = :topicId) WHERE topic_id = :topicId")
     void updateTopicTotalCount(int topicId);
 
+    @Query("UPDATE topics SET totalCount = (SELECT COUNT(*) FROM vocabularies WHERE topic_id = topics.topic_id)")
+    void updateAllTopicsTotalCount();
+
     @Update
     void updateTopic(TopicEntity topic);
 

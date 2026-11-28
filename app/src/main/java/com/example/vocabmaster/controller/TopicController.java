@@ -21,12 +21,16 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 public class TopicController {
 
     public enum VocabFilterType {
         ALL, LEARNED, FAVORITE, WRONG, CUSTOM
+    }
+
+    public interface AddVocabCallback {
+        void onSuccess();
+        void onError(String errorMessage);
     }
 
     public static List<VocabEntity> filterVocabList(
@@ -65,13 +69,42 @@ public class TopicController {
         return filtered;
     }
 
+    public static boolean canDeleteVocab(VocabEntity vocab) {
+        return vocab != null && vocab.isCustom();
+    }
+
+    public static boolean isSameTopicAndWord(VocabEntity existing, int topicId, String candidateWord) {
+        if (existing == null || candidateWord == null || existing.getWord() == null) {
+            return false;
+        }
+        String normalizedCandidate = candidateWord.trim();
+        String normalizedExisting = existing.getWord().trim();
+        return !normalizedCandidate.isEmpty()
+                && existing.getTopicId() == topicId
+                && normalizedExisting.equalsIgnoreCase(normalizedCandidate);
+    }
+
+    public static boolean containsDuplicateInTopic(List<VocabEntity> existingVocabs, int topicId, String candidateWord) {
+        if (existingVocabs == null || existingVocabs.isEmpty()) {
+            return false;
+        }
+        for (VocabEntity existing : existingVocabs) {
+            if (isSameTopicAndWord(existing, topicId, candidateWord)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private final AppDatabase db;
-    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final AuthSessionManager authSessionManager;
+    private final ExecutorService executor = AppDatabase.getDbExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     public TopicController(Context context) {
         this.db = AppDatabase.getInstance(context);
-        setupDatabaseIfNeeded();
+        this.authSessionManager = new AuthSessionManager(context);
+        executor.execute(this::setupDatabaseIfNeeded);
     }
 
     public LiveData<List<TopicEntity>> getAllTopicsLiveData() {
@@ -103,7 +136,8 @@ public class TopicController {
             db.quizResultDao().clearAllResults();
             db.quizDao().clearAllQuizzes();
             if (dailyProgressManager != null) {
-                dailyProgressManager.setTotalQuizCompleted(0);
+                dailyProgressManager.markQuizHistoryCleared();
+                authSessionManager.markGuestDataModifiedIfGuest();
                 FirebaseSyncController.getInstance().pushDailySettings(dailyProgressManager);
             }
             if (onComplete != null) {
@@ -118,42 +152,58 @@ public class TopicController {
 
     private void setupDatabaseIfNeeded() {
         if (db.topicDao().getAllTopics().isEmpty()) {
-            long famId = db.topicDao().insertTopic(new TopicEntity("Gia đình", "Family", 0, 2, R.drawable.ic_family));
-            db.vocabDao().insertVocab(new VocabEntity((int) famId, "Family", "/ˈfæməli/", "Gia đình", "I love my family.", "Tôi yêu gia đình tôi.", false, false));
-            db.vocabDao().insertVocab(new VocabEntity((int) famId, "Father", "/ˈfɑːðər/", "Bố / Cha", "My father is a doctor.", "Bố tôi là bác sĩ.", false, false));
+            long techId = db.topicDao().insertTopic(new TopicEntity("Công nghệ", "Khám phá thế giới số", 0, 2, R.drawable.ic_tech));
+            db.vocabDao().insertVocab(new VocabEntity((int) techId, "Computer", "/kəmˈpjuːtər/", "Máy tính", "I work on my computer.", "Tôi làm việc trên máy tính.", false, false));
+            db.vocabDao().insertVocab(new VocabEntity((int) techId, "Phone", "/foʊn/", "Điện thoại", "My phone is ringing.", "Điện thoại của tôi đang reo.", false, false));
 
-            long schoolId = db.topicDao().insertTopic(new TopicEntity("Trường học", "School", 0, 2, R.drawable.ic_school));
-            db.vocabDao().insertVocab(new VocabEntity((int) schoolId, "Teacher", "/ˈtiːtʃər/", "Giáo viên", "My teacher is very helpful.", "Giáo viên của tôi rất tận tụy.", false, false));
-            db.vocabDao().insertVocab(new VocabEntity((int) schoolId, "Student", "/ˈstuːdnt/", "Học sinh", "All students are studying.", "Tất cả học sinh đang học bài.", false, false));
-
-            long workId = db.topicDao().insertTopic(new TopicEntity("Công việc", "Work", 0, 2, R.drawable.ic_congviec));
-            db.vocabDao().insertVocab(new VocabEntity((int) workId, "Job", "/dʒɑːb/", "Công việc", "She got a new job today.", "Hôm nay cô ấy có công việc mới.", false, false));
-            db.vocabDao().insertVocab(new VocabEntity((int) workId, "Office", "/ˈɔːfɪs/", "Văn phòng", "He works in an office.", "Anh ấy làm việc trong văn phòng.", false, false));
-
-            long foodId = db.topicDao().insertTopic(new TopicEntity("Đồ ăn", "Food", 0, 2, R.drawable.ic_doan));
-            db.vocabDao().insertVocab(new VocabEntity((int) foodId, "Delicious", "/dɪˈlɪʃəs/", "Thơm ngon", "This pizza is delicious.", "Món bánh pizza này rất ngon.", false, false));
-            db.vocabDao().insertVocab(new VocabEntity((int) foodId, "Water", "/ˈwɔːtər/", "Nước", "Drink plenty of water.", "Hãy uống nhiều nước.", false, false));
-
-            long travelId = db.topicDao().insertTopic(new TopicEntity("Du lịch", "Travel", 0, 2, R.drawable.ic_dulich));
+            long travelId = db.topicDao().insertTopic(new TopicEntity("Du lịch", "Hành trình đó đây", 0, 2, R.drawable.ic_dulich));
             db.vocabDao().insertVocab(new VocabEntity((int) travelId, "Journey", "/ˈdʒɜːrni/", "Chuyến đi", "Have a safe journey!", "Chúc bạn có một chuyến đi an toàn!", false, false));
             db.vocabDao().insertVocab(new VocabEntity((int) travelId, "Airport", "/ˈerpɔːrt/", "Sân bay", "We are heading to the airport.", "Chúng tôi đang đi ra sân bay.", false, false));
 
-            long techId = db.topicDao().insertTopic(new TopicEntity("Công nghệ", "Technology", 0, 2, R.drawable.ic_tech));
-            db.vocabDao().insertVocab(new VocabEntity((int) techId, "Computer", "/kəmˈpjuːtər/", "Máy tính", "I work on my computer.", "Tôi làm việc trên máy tính.", false, false));
-            db.vocabDao().insertVocab(new VocabEntity((int) techId, "Phone", "/foʊn/", "Điện thoại", "My phone is ringing.", "Điện thoại của tôi đang reo.", false, false));
+            long foodId = db.topicDao().insertTopic(new TopicEntity("Đồ ăn", "Ẩm thực muôn nơi", 0, 2, R.drawable.ic_doan));
+            db.vocabDao().insertVocab(new VocabEntity((int) foodId, "Delicious", "/dɪˈlɪʃəs/", "Thơm ngon", "This pizza is delicious.", "Món bánh pizza này rất ngon.", false, false));
+            db.vocabDao().insertVocab(new VocabEntity((int) foodId, "Water", "/ˈwɔːtər/", "Nước", "Drink plenty of water.", "Hãy uống nhiều nước.", false, false));
+
+            long workId = db.topicDao().insertTopic(new TopicEntity("Công việc", "Chốn công sở", 0, 2, R.drawable.ic_congviec));
+            db.vocabDao().insertVocab(new VocabEntity((int) workId, "Job", "/dʒɑːb/", "Công việc", "She got a new job today.", "Hôm nay cô ấy có công việc mới.", false, false));
+            db.vocabDao().insertVocab(new VocabEntity((int) workId, "Office", "/ˈɔːfɪs/", "Văn phòng", "He works in an office.", "Anh ấy làm việc trong văn phòng.", false, false));
+
+            long schoolId = db.topicDao().insertTopic(new TopicEntity("Trường học", "Góc học tập", 0, 2, R.drawable.ic_school));
+            db.vocabDao().insertVocab(new VocabEntity((int) schoolId, "Teacher", "/ˈtiːtʃər/", "Giáo viên", "My teacher is very helpful.", "Giáo viên của tôi rất tận tụy.", false, false));
+            db.vocabDao().insertVocab(new VocabEntity((int) schoolId, "Student", "/ˈstuːdnt/", "Học sinh", "All students are studying.", "Tất cả học sinh đang học bài.", false, false));
+
+            long famId = db.topicDao().insertTopic(new TopicEntity("Gia đình", "Tổ ấm yêu thương", 0, 2, R.drawable.ic_family));
+            db.vocabDao().insertVocab(new VocabEntity((int) famId, "Family", "/ˈfæməli/", "Gia đình", "I love my family.", "Tôi yêu gia đình tôi.", false, false));
+            db.vocabDao().insertVocab(new VocabEntity((int) famId, "Father", "/ˈfɑːðər/", "Bố / Cha", "My father is a doctor.", "Bố tôi là bác sĩ.", false, false));
         }
     }
 
     public List<VocabEntity> filterVocabs(VocabFilterType filterType, int selectedTopicId) {
-        List<VocabEntity> allVocabs = getAllVocabs();
-        List<VocabEntity> wrongVocabs = getWrongVocabs();
-        java.util.Set<Integer> wrongIds = new java.util.HashSet<>();
-        if (wrongVocabs != null) {
-            for (VocabEntity v : wrongVocabs) {
-                wrongIds.add(v.getId());
-            }
+        VocabFilterType type = filterType != null ? filterType : VocabFilterType.ALL;
+        boolean hasTopic = selectedTopicId > 0;
+        switch (type) {
+            case LEARNED:
+                return hasTopic
+                        ? db.vocabDao().getLearnedVocabsByTopicId(selectedTopicId)
+                        : db.vocabDao().getLearnedVocabs();
+            case FAVORITE:
+                return hasTopic
+                        ? db.vocabDao().getFavoriteVocabsByTopicId(selectedTopicId)
+                        : db.vocabDao().getFavoriteVocabs();
+            case WRONG:
+                return hasTopic
+                        ? db.vocabDao().getWrongVocabsByTopicId(selectedTopicId)
+                        : db.vocabDao().getWrongVocabs();
+            case CUSTOM:
+                return hasTopic
+                        ? db.vocabDao().getCustomVocabsByTopicId(selectedTopicId)
+                        : db.vocabDao().getCustomVocabs();
+            case ALL:
+            default:
+                return hasTopic
+                        ? db.vocabDao().getVocabsByTopicId(selectedTopicId)
+                        : db.vocabDao().getAllVocabs();
         }
-        return filterVocabList(allVocabs, wrongIds, filterType, selectedTopicId);
     }
 
     public List<VocabEntity> filterVocabs(int checkedMainChipId, int selectedSubTag, List<TopicEntity> allTopics) {
@@ -164,9 +214,7 @@ public class TopicController {
         else if (checkedMainChipId == R.id.chipAdded) filterType = VocabFilterType.CUSTOM;
 
         int selectedTopicId = -1;
-        if (selectedSubTag == -2) {
-            filterType = VocabFilterType.CUSTOM;
-        } else if (allTopics != null && selectedSubTag >= 1 && selectedSubTag <= allTopics.size()) {
+        if (allTopics != null && selectedSubTag >= 1 && selectedSubTag <= allTopics.size()) {
             selectedTopicId = allTopics.get(selectedSubTag - 1).getId();
         } else if (selectedSubTag > 0) {
             selectedTopicId = selectedSubTag;
@@ -196,7 +244,7 @@ public class TopicController {
                 flashcardCount++;
             }
             LearningProgressEntity progress = db.learningProgressDao().getProgressByVocabId(vocab.getId());
-            if (progress != null && ("MASTERED".equalsIgnoreCase(progress.getStatus()) || "mastered".equalsIgnoreCase(progress.getStatus()))) {
+            if (progress != null && "MASTERED".equalsIgnoreCase(progress.getStatus())) {
                 quizCount++;
             }
         }
@@ -216,6 +264,7 @@ public class TopicController {
                 if (dailyProgressManager != null) {
                     dailyProgressManager.incrementTodayWordsCount();
                 }
+                authSessionManager.markGuestDataModifiedIfGuest();
 
                 VocabEntity v = findVocabById(vocabId);
                 LearningProgressEntity lp = db.learningProgressDao().getProgressByVocabId(vocabId);
@@ -238,36 +287,73 @@ public class TopicController {
     }
 
     public void addCustomVocab(VocabEntity vocab, Runnable onComplete) {
-        executor.execute(() -> {
-            if (vocab != null) {
-                vocab.setCustom(true);
+        addCustomVocab(vocab, new AddVocabCallback() {
+            @Override
+            public void onSuccess() {
+                if (onComplete != null) onComplete.run();
             }
+
+            @Override
+            public void onError(String errorMessage) {
+                // No-op for legacy Runnable callers
+            }
+        });
+    }
+
+    public void addCustomVocab(VocabEntity vocab, AddVocabCallback callback) {
+        if (vocab == null || vocab.getWord() == null || vocab.getWord().trim().isEmpty()
+                || vocab.getMeaning() == null || vocab.getMeaning().trim().isEmpty()) {
+            if (callback != null) {
+                mainHandler.post(() -> callback.onError("Vui lòng nhập đầy đủ Từ vựng và Nghĩa!"));
+            }
+            return;
+        }
+
+        executor.execute(() -> {
+            String trimmedWord = vocab.getWord().trim();
+            String trimmedMeaning = vocab.getMeaning().trim();
+
+            VocabEntity existing = db.vocabDao().findByTopicAndWord(vocab.getTopicId(), trimmedWord);
+            if (existing != null) {
+                if (callback != null) {
+                    mainHandler.post(() -> callback.onError("Từ này đã tồn tại trong chủ đề này!"));
+                }
+                return;
+            }
+
+            vocab.setWord(trimmedWord);
+            vocab.setMeaning(trimmedMeaning);
+            vocab.setCustom(true);
+
             long insertedId = db.vocabDao().insertVocab(vocab);
-            if (insertedId > 0 && vocab != null) {
+            if (insertedId > 0) {
                 vocab.setId((int) insertedId);
             }
-            if (vocab != null) {
-                db.topicDao().updateTopicLearnedCount(vocab.getTopicId());
-                db.topicDao().updateTopicTotalCount(vocab.getTopicId());
+            db.topicDao().updateTopicLearnedCount(vocab.getTopicId());
+            db.topicDao().updateTopicTotalCount(vocab.getTopicId());
 
-                FirebaseSyncController.getInstance().pushCustomVocab(vocab);
-                FirebaseSyncController.getInstance().pushVocabState(vocab, null);
-            }
+            authSessionManager.markGuestDataModifiedIfGuest();
+            FirebaseSyncController.getInstance().pushCustomVocab(vocab);
+            FirebaseSyncController.getInstance().pushVocabState(vocab, null);
 
-            if (onComplete != null) {
-                mainHandler.post(onComplete);
+            if (callback != null) {
+                mainHandler.post(callback::onSuccess);
             }
         });
     }
 
     public void deleteVocab(VocabEntity vocab, Runnable onComplete) {
+        if (!canDeleteVocab(vocab)) {
+            return;
+        }
         executor.execute(() -> {
-            if (vocab != null) {
-                db.vocabDao().deleteVocab(vocab);
+            int deletedRows = db.vocabDao().deleteCustomVocabById(vocab.getId());
+            if (deletedRows > 0) {
                 db.learningProgressDao().deleteProgressByVocabId(vocab.getId());
                 db.topicDao().updateTopicLearnedCount(vocab.getTopicId());
                 db.topicDao().updateTopicTotalCount(vocab.getTopicId());
 
+                authSessionManager.markGuestDataModifiedIfGuest();
                 FirebaseSyncController.getInstance().deleteCustomVocabOnCloud(vocab);
             }
 
@@ -284,6 +370,7 @@ public class TopicController {
     public void toggleFavorite(int vocabId, boolean isFavorite, Runnable onComplete) {
         executor.execute(() -> {
             db.vocabDao().updateFavoriteStatus(vocabId, isFavorite);
+            authSessionManager.markGuestDataModifiedIfGuest();
             VocabEntity v = findVocabById(vocabId);
             LearningProgressEntity lp = db.learningProgressDao().getProgressByVocabId(vocabId);
             if (v != null) {
@@ -310,6 +397,7 @@ public class TopicController {
                 QuizResultEntity result = new QuizResultEntity((int) quizId, score, correctAnswers, now);
                 db.quizResultDao().insertResult(result);
 
+                authSessionManager.markGuestDataModifiedIfGuest();
                 FirebaseSyncController.getInstance().pushQuizResult(quizName, validTopicId, totalQuestions, score, correctAnswers, now);
             } catch (Exception e) {
                 e.printStackTrace();
@@ -335,6 +423,14 @@ public class TopicController {
         return db.vocabDao().getAllVocabs();
     }
 
+    public int getTotalVocabsCount() {
+        return db.vocabDao().getTotalVocabsCount();
+    }
+
+    public List<VocabEntity> getSuggestedVocabs() {
+        return db.vocabDao().getSuggestedVocabs();
+    }
+
     public List<VocabEntity> getWrongVocabs() {
         return db.vocabDao().getWrongVocabs();
     }
@@ -344,7 +440,10 @@ public class TopicController {
     }
 
     public List<VocabEntity> searchVocabs(String query) {
-        return db.vocabDao().searchVocabs(query);
+        if (query == null || query.trim().isEmpty()) {
+            return db.vocabDao().getSuggestedVocabs();
+        }
+        return db.vocabDao().searchVocabs(query.trim());
     }
 
     public void clearAllData(DailyProgressManager dailyProgressManager, Runnable onComplete) {
